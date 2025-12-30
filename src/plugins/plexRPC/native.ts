@@ -107,6 +107,45 @@ export async function fetchPlexSession(
 }
 
 /**
+ * Fetches full item metadata (including GUID array) for a specific ratingKey
+ */
+export async function fetchItemMetadata(
+    _event: IpcMainInvokeEvent,
+    serverUrl: string,
+    plexToken: string,
+    ratingKey: string
+): Promise<IpcRes<any>> {
+    try {
+        const normalizedUrl = normalizeServerUrl(serverUrl);
+        const url = `${normalizedUrl}/library/metadata/${ratingKey}`;
+        const params = new URLSearchParams({ "X-Plex-Token": plexToken });
+
+        console.log(`[PlexRPC-Native] Fetching metadata for ratingKey: ${ratingKey}`);
+
+        const response = await fetch(`${url}?${params}`, {
+            headers: { "Accept": "application/json" },
+        });
+
+        if (!response.ok) {
+            console.error(`[PlexRPC-Native] Metadata API Error: ${response.status}`);
+            return { ok: false, error: `Metadata API error: ${response.status}` };
+        }
+
+        const data = await response.json();
+        const item = data.MediaContainer?.Metadata?.[0];
+
+        if (!item) {
+            return { ok: false, error: "No metadata found" };
+        }
+
+        return { ok: true, value: item };
+    } catch (error: any) {
+        console.error(`[PlexRPC-Native] Metadata fetch error:`, error);
+        return { ok: false, error: error.message || "Network error" };
+    }
+}
+
+/**
  * Validates Plex connection and token
  */
 export async function validatePlexConnection(
@@ -310,3 +349,131 @@ export async function getPosterUrl(
 export function clearImageCache(_event: IpcMainInvokeEvent): void {
     imageCache.clear();
 }
+
+// ====================================================================
+// OAuth Functions
+// ====================================================================
+
+/**
+ * Initiate Plex OAuth flow - creates a PIN
+ */
+export async function initiatePlexAuth(
+    _event: IpcMainInvokeEvent
+): Promise<IpcRes<{ id: string; code: string; authUrl: string; }>> {
+    try {
+        const response = await fetch("https://plex.tv/api/v2/pins.json?strong=true", {
+            method: "POST",
+            headers: {
+                "X-Plex-Product": "PlexRPC",
+                "X-Plex-Client-Identifier": "plexrpc-vencord",
+            },
+        });
+
+        if (!response.ok) {
+            return { ok: false, error: `Pin creation failed: ${response.status}` };
+        }
+
+        const data = await response.json();
+        const authUrl = `https://app.plex.tv/auth#?clientID=plexrpc-vencord&code=${data.code}&context[device][product]=PlexRPC`;
+
+        return {
+            ok: true,
+            value: {
+                id: data.id,
+                code: data.code,
+                authUrl,
+            },
+        };
+    } catch (error: any) {
+        return { ok: false, error: error.message || "Auth initiation failed" };
+    }
+}
+
+/**
+ * Check if PIN has been authorized (polling function)
+ */
+export async function checkPlexAuthStatus(
+    _event: IpcMainInvokeEvent,
+    pinId: string,
+    code: string
+): Promise<IpcRes<string | null>> {
+    try {
+        const response = await fetch(`https://plex.tv/api/v2/pins/${pinId}.json?code=${code}`, {
+            headers: {
+                "X-Plex-Client-Identifier": "plexrpc-vencord",
+            },
+        });
+
+        if (!response.ok) {
+            return { ok: false, error: `Status check failed: ${response.status}` };
+        }
+
+        const data = await response.json();
+
+        // authToken is null until user authorizes
+        return { ok: true, value: data.authToken || null };
+    } catch (error: any) {
+        return { ok: false, error: error.message || "Status check failed" };
+    }
+}
+
+/**
+ * Fetch user info with token
+ */
+export async function fetchPlexUserInfo(
+    _event: IpcMainInvokeEvent,
+    token: string
+): Promise<IpcRes<{ username: string; email: string; }>> {
+    try {
+        const response = await fetch("https://plex.tv/api/v2/user", {
+            headers: {
+                "Accept": "application/json",
+                "X-Plex-Token": token,
+            },
+        });
+
+        if (!response.ok) {
+            return { ok: false, error: `User info fetch failed: ${response.status}` };
+        }
+
+        const data = await response.json();
+
+        return {
+            ok: true,
+            value: {
+                username: data.username,
+                email: data.email,
+            },
+        };
+    } catch (error: any) {
+        return { ok: false, error: error.message || "User info fetch failed" };
+    }
+}
+
+/**
+ * Discover available Plex servers
+ */
+export async function discoverPlexServers(
+    _event: IpcMainInvokeEvent,
+    token: string
+): Promise<IpcRes<string>> {
+    try {
+        const response = await fetch("https://plex.tv/api/resources?includeHttps=1&includeRelay=1", {
+            headers: {
+                "X-Plex-Client-Identifier": "plexrpc-vencord",
+                "X-Plex-Token": token,
+            },
+        });
+
+        if (!response.ok) {
+            return { ok: false, error: `Server discovery failed: ${response.status}` };
+        }
+
+        // Return raw XML - parsing happens in renderer where DOMParser exists
+        const xmlText = await response.text();
+        return { ok: true, value: xmlText };
+    } catch (error: any) {
+        return { ok: false, error: error.message || "Server discovery failed" };
+    }
+}
+
