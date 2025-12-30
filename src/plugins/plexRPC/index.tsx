@@ -101,7 +101,6 @@ export const settings = definePluginSettings({
             { label: "Music only", value: "music" },
         ],
     },
-    // Phase 1: Display Settings
     showDuration: {
         description: "Show duration (e.g. '2 hr 10 min')",
         type: OptionType.BOOLEAN,
@@ -130,6 +129,11 @@ export const settings = definePluginSettings({
             { label: "Elapsed Time", value: "elapsed" },
             { label: "Hidden", value: "off" },
         ],
+    },
+    imgurClientId: {
+        description: "Imgur Client ID (Optional, fallback for poster upload)",
+        type: OptionType.STRING,
+        placeholder: "e.g. 12345abcdef",
     },
 });
 
@@ -441,7 +445,8 @@ function formatRuntime(milliseconds: number): string {
 async function buildActivity(session: PlexSession): Promise<Activity | null> {
     const {
         serverUrl, plexToken, enabledMediaTypes, buttonsEnabled, appID,
-        showDuration, showGenres, showYear, showPosters, progressMode
+        showDuration, showGenres, showYear, showPosters, progressMode,
+        imgurClientId
     } = settings.store;
 
     if (!serverUrl || !plexToken) return null;
@@ -563,12 +568,17 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
                     serverUrl,
                     plexToken,
                     thumbPath,
-                    ratingKey
+                    ratingKey,
+                    imgurClientId
                 );
 
                 if (result.ok) {
                     assets.large_image = await getApplicationAsset(result.value);
+                } else {
+                    logger.warn("Failed to upload poster:", result.error);
                 }
+            } else {
+                logger.warn(`No thumbPath (${thumbPath}) or ratingKey (${ratingKey}) found for ${metadata.title}`);
             }
         } catch (error) {
             logger.warn("Poster load failed", error);
