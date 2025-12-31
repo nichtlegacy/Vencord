@@ -50,10 +50,12 @@ interface PlexSession {
     parentTitle?: string;
     year?: number;
     grandparentYear?: number;
+    originallyAvailableAt?: string; // Episode air date (e.g., "2024-01-15")
     parentIndex?: number;
     index?: number;
     thumb?: string;
     ratingKey?: string;
+    grandparentRatingKey?: string; // Series ratingKey for fetching series metadata
     Guid?: Array<{ id?: string; }>;
     grandparentThumb?: string;
     parentThumb?: string;
@@ -467,6 +469,26 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
     const activityType = mediaType === "track" ? ActivityType.LISTENING : ActivityType.WATCHING;
     const isPaused = playerState === "paused";
 
+    // Pre-fetch metadata for movies/episodes (used for year and buttons)
+    // This avoids duplicate API calls later
+    let fetchedMetadata: any = null;
+    if (mediaType === "movie" || mediaType === "episode") {
+        const metadataKey = mediaType === "episode"
+            ? metadata.grandparentRatingKey
+            : metadata.ratingKey;
+
+        if (metadataKey) {
+            try {
+                const result = await Native.fetchItemMetadata(serverUrl, plexToken, String(metadataKey));
+                if (result.ok && result.value) {
+                    fetchedMetadata = result.value;
+                }
+            } catch (error) {
+                logger.warn("Failed to fetch item metadata:", error);
+            }
+        }
+    }
+
     let name = "Plex";
     let details = "";
     let state = "";
@@ -513,8 +535,10 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
 
     } else if (mediaType === "episode") {
         const seriesName = metadata.grandparentTitle || "Unknown Series";
-        const year = metadata.grandparentYear || metadata.year;
-        const yearStr = (showYear && year) ? ` (${year})` : "";
+
+        // Use pre-fetched series metadata for the year
+        const seriesYear: number | undefined = fetchedMetadata?.year || metadata.grandparentYear;
+        const yearStr = (showYear && seriesYear) ? ` (${seriesYear})` : "";
 
         const episodeTitle = metadata.title || "";
         const season = metadata.parentIndex ? `S${metadata.parentIndex.toString().padStart(2, "0")}` : "";
@@ -596,42 +620,20 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
     const buttons: string[] = [];
     const buttonUrls: string[] = [];
 
-    if (buttonsEnabled && (mediaType === "movie" || mediaType === "episode")) {
-        try {
-            // For episodes, we need the series GUIDs (grandparentRatingKey)
-            // For movies, we use the movie ratingKey
-            const metadataKey = mediaType === "episode"
-                ? metadata.grandparentRatingKey
-                : metadata.ratingKey;
+    if (buttonsEnabled && (mediaType === "movie" || mediaType === "episode") && fetchedMetadata) {
+        // Use pre-fetched metadata for buttons (avoids duplicate API call)
+        const { imdbId, tmdbId } = extractGuids(fetchedMetadata);
 
-            // Fetch full metadata which includes the GUID array
-            const metadataResult = await Native.fetchItemMetadata(
-                serverUrl,
-                plexToken,
-                String(metadataKey)
-            );
+        if (imdbId) {
+            buttons.push("IMDb");
+            buttonUrls.push(`https://www.imdb.com/title/${imdbId}/`);
+        }
 
-            if (metadataResult.ok && metadataResult.value) {
-                const fullMetadata = metadataResult.value;
-                const { imdbId, tmdbId } = extractGuids(fullMetadata);
-
-                if (imdbId) {
-                    buttons.push("IMDb");
-                    buttonUrls.push(`https://www.imdb.com/title/${imdbId}/`);
-                }
-
-                if (tmdbId) {
-                    buttons.push("TMDB");
-                    // For episodes, link to TV show; for movies, link to movie
-                    const tmdbType = mediaType === "episode" ? "tv" : "movie";
-                    buttonUrls.push(`https://www.themoviedb.org/${tmdbType}/${tmdbId}`);
-                }
-
-            } else {
-                logger.warn("Failed to fetch metadata for buttons:", metadataResult.error);
-            }
-        } catch (error) {
-            logger.error("Error generating buttons:", error);
+        if (tmdbId) {
+            buttons.push("TMDB");
+            // For episodes, link to TV show; for movies, link to movie
+            const tmdbType = mediaType === "episode" ? "tv" : "movie";
+            buttonUrls.push(`https://www.themoviedb.org/${tmdbType}/${tmdbId}`);
         }
     }
 
