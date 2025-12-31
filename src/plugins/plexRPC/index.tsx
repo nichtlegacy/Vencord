@@ -17,16 +17,13 @@
 */
 
 import { definePluginSettings } from "@api/Settings";
-import { LinkButton } from "@components/Button";
-import { Card } from "@components/Card";
-import { Forms } from "@webpack/common";
-import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import { Activity, ActivityAssets } from "@vencord/discord-types";
 import { ActivityFlags, ActivityType } from "@vencord/discord-types/enums";
+import { ApplicationAssetUtils, FluxDispatcher } from "@webpack/common";
 
-import { ApplicationAssetUtils, Button, FluxDispatcher, React } from "@webpack/common";
+import { PlexSettings } from "./PlexSettings";
 
 // Discord Application ID for Plex RPC
 // Defaults to a simplified setup step, but user must provide it
@@ -56,43 +53,60 @@ interface PlexSession {
     thumb?: string;
     ratingKey?: string;
     grandparentRatingKey?: string; // Series ratingKey for fetching series metadata
+    // Plex API returns guids in different property names depending on version
     Guid?: Array<{ id?: string; }>;
+    guids?: Array<{ id?: string; }>;
+    guid?: Array<{ id?: string; }>;
     grandparentThumb?: string;
     parentThumb?: string;
 }
 
 // Settings
+// Settings - use COMPONENT type to render custom UI, with hidden settings for data storage
 export const settings = definePluginSettings({
+    // Main settings UI component
+    settingsUI: {
+        type: OptionType.COMPONENT,
+        description: "",
+        component: PlexSettings,
+    },
+
+    // Hidden settings for data storage (managed by PlexSettings component)
     enabled: {
         description: "Enable Plex Rich Presence",
         type: OptionType.BOOLEAN,
         default: true,
+        hidden: true,
     },
     appID: {
-        description: "Discord Application ID (Required)",
+        description: "Discord Application ID",
         type: OptionType.STRING,
-        placeholder: "Paste your Application ID here",
-        restartNeeded: true,
+        default: "",
+        hidden: true,
     },
     serverUrl: {
         description: "Plex Server URL",
         type: OptionType.STRING,
-        placeholder: "192.168.1.100:32400 or https://xxx.plex.direct:32400",
+        default: "",
+        hidden: true,
     },
     plexToken: {
         description: "Plex Authentication Token",
         type: OptionType.STRING,
-        placeholder: "Your Plex token",
+        default: "",
+        hidden: true,
     },
     username: {
         description: "Plex Username",
         type: OptionType.STRING,
-        placeholder: "Your Plex username (case-sensitive)",
+        default: "",
+        hidden: true,
     },
     buttonsEnabled: {
         description: "Show buttons for IMDb/TMDB",
         type: OptionType.BOOLEAN,
         default: true,
+        hidden: true,
     },
     enabledMediaTypes: {
         description: "Show presence for these media types",
@@ -102,26 +116,31 @@ export const settings = definePluginSettings({
             { label: "Movies and TV only", value: "video" },
             { label: "Music only", value: "music" },
         ],
+        hidden: true,
     },
     showDuration: {
-        description: "Show duration (e.g. '2 hr 10 min')",
+        description: "Show duration",
         type: OptionType.BOOLEAN,
         default: true,
+        hidden: true,
     },
     showGenres: {
-        description: "Show specific genres (e.g. 'Action, Adventure')",
+        description: "Show genres",
         type: OptionType.BOOLEAN,
         default: true,
+        hidden: true,
     },
     showYear: {
         description: "Show release year",
         type: OptionType.BOOLEAN,
         default: true,
+        hidden: true,
     },
     showPosters: {
         description: "Show media posters",
         type: OptionType.BOOLEAN,
         default: true,
+        hidden: true,
     },
     progressMode: {
         description: "Time display mode",
@@ -131,254 +150,27 @@ export const settings = definePluginSettings({
             { label: "Elapsed Time", value: "elapsed" },
             { label: "Hidden", value: "off" },
         ],
+        hidden: true,
     },
     imgurClientId: {
-        description: "Imgur Client ID (Optional, fallback for poster upload)",
+        description: "Imgur Client ID",
         type: OptionType.STRING,
-        placeholder: "e.g. 12345abcdef",
+        default: "",
+        hidden: true,
     },
 });
 
-// ====================================================================
-// OAuth UI Component
-// ====================================================================
-
-function PlexAuthSection() {
-    type AuthState = "idle" | "authorizing" | "success" | "error";
-
-    const [authState, setAuthState] = React.useState<AuthState>("idle");
-    const [errorMessage, setErrorMessage] = React.useState("");
-    const [discoveredServers, setDiscoveredServers] = React.useState<Array<{ name: string; url: string; owned: boolean; }>>([]);
-    const [selectedServer, setSelectedServer] = React.useState("");
-
-    // Check if already authenticated on mount
-    React.useEffect(() => {
-        if (settings.store.plexToken && settings.store.username && settings.store.serverUrl) {
-            setAuthState("success");
-        }
-    }, []);
-
-    function handleSignOut() {
-        settings.store.plexToken = "";
-        settings.store.username = "";
-        settings.store.serverUrl = "";
-        setAuthState("idle");
-        setErrorMessage("");
-        setDiscoveredServers([]);
-
-        // Clear Rich Presence
-        FluxDispatcher.dispatch({
-            type: "LOCAL_ACTIVITY_UPDATE",
-            activity: null,
-            socketId: "PlexRPC",
-        });
-
-        logger.info("Signed out from Plex");
-    }
-
-    async function handleSignIn() {
-        setAuthState("authorizing");
-        setErrorMessage("");
-
-        try {
-            // Step 1: Create PIN
-            logger.info("Starting Plex OAuth flow");
-            const pinResult = await Native.initiatePlexAuth();
-            if (!pinResult.ok) {
-                throw new Error(pinResult.error);
-            }
-
-            const { id, code, authUrl } = pinResult.value;
-            logger.info("PIN created, opening browser");
-
-            // Step 2: Open browser
-            window.open(authUrl, "_blank");
-
-            // Step 3: Poll for authorization (max 5 minutes)
-            const MAX_POLLS = 150; // 5 min at 2s intervals
-            let polls = 0;
-            let token: string | null = null;
-
-            while (polls < MAX_POLLS && !token) {
-                await new Promise(resolve => setTimeout(resolve, 2000));
-
-                const statusResult = await Native.checkPlexAuthStatus(id, code);
-                if (!statusResult.ok) {
-                    throw new Error(statusResult.error);
-                }
-
-                token = statusResult.value;
-                polls++;
-
-                if (token) {
-                    logger.info("Authorization received!");
-                }
-            }
-
-            if (!token) {
-                throw new Error("Authorization timed out. Please try again.");
-            }
-
-            // Step 4: Fetch user info
-            logger.info("Fetching user info");
-            const userResult = await Native.fetchPlexUserInfo(token);
-            if (!userResult.ok) {
-                throw new Error(userResult.error);
-            }
-
-            logger.info(`Authenticated as: ${userResult.value.username}`);
-
-            // Step 5: Discover servers
-            logger.info("Discovering servers");
-            const serversResult = await Native.discoverPlexServers(token);
-            if (!serversResult.ok) {
-                throw new Error(serversResult.error);
-            }
-
-            // Parse XML (DOMParser is available in renderer)
-            const parser = new DOMParser();
-            const xmlDoc = parser.parseFromString(serversResult.value, "text/xml");
-
-            // Extract servers from XML
-            const devices = Array.from(xmlDoc.querySelectorAll("Device"));
-            const servers = devices
-                .filter(device => device.getAttribute("product") === "Plex Media Server")
-                .map(device => {
-                    const connection = device.querySelector("Connection");
-                    return {
-                        name: device.getAttribute("name") || "Unknown Server",
-                        url: connection?.getAttribute("uri") || "",
-                        owned: device.getAttribute("owned") === "1",
-                    };
-                })
-                .filter(server => server.url);
-
-            logger.info(`Found ${servers.length} server(s)`);
-
-            // Step 6: Save token and username
-            settings.store.plexToken = token;
-            settings.store.username = userResult.value.username;
-
-            // Show server selection if multiple servers
-            if (servers.length > 1) {
-                setDiscoveredServers(servers);
-            } else if (servers.length === 1) {
-                settings.store.serverUrl = servers[0].url;
-                setAuthState("success");
-                logger.info("Auto-selected single server");
-            } else {
-                throw new Error("No Plex servers found on your account.");
-            }
-
-        } catch (error: any) {
-            logger.error("OAuth failed:", error);
-            setAuthState("error");
-            setErrorMessage(error.message || "Authentication failed");
-        }
-    }
-
-    function handleServerSelect() {
-        const server = discoveredServers.find(s => s.name === selectedServer);
-        if (server) {
-            settings.store.serverUrl = server.url;
-            setAuthState("success");
-            logger.info(`Selected server: ${server.name}`);
-        }
-    }
-
-    return (
-        <Card>
-            <Forms.FormTitle>🔐 Plex Authentication</Forms.FormTitle>
-
-            {authState === "idle" && (
-                <>
-                    <Forms.FormText>
-                        Sign in with your Plex account to automatically configure the plugin.
-                    </Forms.FormText>
-                    <Button onClick={handleSignIn} style={{ marginTop: "8px" }}>
-                        Sign in to Plex
-                    </Button>
-                </>
-            )}
-
-            {authState === "authorizing" && (
-                <>
-                    <Forms.FormText>
-                        ⏳ Waiting for authorization...
-                        <br />
-                        Please complete the authorization in your browser.
-                    </Forms.FormText>
-                </>
-            )}
-
-            {authState === "success" && (
-                <>
-                    <Forms.FormText style={{ color: "var(--text-positive)" }}>
-                        ✅ Successfully authenticated as <strong>{settings.store.username}</strong>!
-                    </Forms.FormText>
-                    <Button
-                        onClick={handleSignOut}
-                        color={Button.Colors.RED}
-                        style={{ marginTop: "8px" }}
-                    >
-                        Sign Out
-                    </Button>
-                </>
-            )}
-
-            {authState === "error" && (
-                <>
-                    <Forms.FormText style={{ color: "var(--text-danger)" }}>
-                        ❌ {errorMessage}
-                    </Forms.FormText>
-                    <Button onClick={handleSignIn} style={{ marginTop: "8px" }}>
-                        Try Again
-                    </Button>
-                </>
-            )}
-
-            {discoveredServers.length > 0 && (
-                <>
-                    <Forms.FormTitle style={{ marginTop: "12px" }}>Select Server</Forms.FormTitle>
-                    <Forms.FormText>
-                        Multiple servers found. Please select one:
-                    </Forms.FormText>
-                    <select
-                        value={selectedServer}
-                        onChange={e => setSelectedServer(e.target.value)}
-                        style={{ marginTop: "8px", width: "100%", padding: "8px" }}
-                    >
-                        <option value="">-- Select a server --</option>
-                        {discoveredServers.map(server => (
-                            <option key={server.name} value={server.name}>
-                                {server.name} {server.owned ? "(Owned)" : "(Shared)"}
-                            </option>
-                        ))}
-                    </select>
-                    <Button
-                        onClick={handleServerSelect}
-                        disabled={!selectedServer}
-                        style={{ marginTop: "8px" }}
-                    >
-                        Continue
-                    </Button>
-                </>
-            )}
-
-            <Forms.FormDivider style={{ marginTop: "16px", marginBottom: "16px" }} />
-
-            <Forms.FormText style={{ fontSize: "12px", opacity: 0.8 }}>
-                Or manually enter your credentials in the settings below.
-            </Forms.FormText>
-        </Card>
-    );
-}
-
 // Helper: Get Discord application asset
 async function getApplicationAsset(key: string): Promise<string> {
+    // If it's an external URL, return it directly
+    if (key.startsWith("http")) {
+        return key;
+    }
+
     const appId = settings.store.appID || DEFAULT_APP_ID;
     return (await ApplicationAssetUtils.fetchAssetIds(appId, [key]))[0];
 }
+
 
 // Helper: Set Discord activity
 function setActivity(activity: Activity | null) {
@@ -747,50 +539,6 @@ export default definePlugin({
         }
     ],
 
-    settingsAboutComponent() {
-        return (
-            <>
-                <PlexAuthSection />
-
-                <Card style={{ marginTop: "10px" }}>
-                    <Forms.FormTitle>� Manual Configuration (Optional)</Forms.FormTitle>
-                    <Forms.FormText>
-                        Your Plex token grants full access to your Plex account. It is stored <strong>locally on your device</strong> and <strong>never sent to Discord or any third party</strong>.
-                    </Forms.FormText>
-                    <Forms.FormText style={{ marginTop: "8px" }}>
-                        Only your local Plex server and Litterbox (for temporary image hosting) receive data.
-                    </Forms.FormText>
-                </Card>
-
-                <Card style={{ marginTop: "10px" }}>
-                    <Forms.FormTitle>🎨 Discord Application Setup</Forms.FormTitle>
-                    <Forms.FormText>
-                        1. Go to <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">Discord Developer Portal</a><br />
-                        2. Create a new application<br />
-                        3. Copy your <strong>Application ID</strong> and paste it in the settings above
-                    </Forms.FormText>
-                </Card>
-
-                <Card style={{ marginTop: "10px" }}>
-                    <Forms.FormTitle>📝 Finding Your Plex Token</Forms.FormTitle>
-                    <Forms.FormText>
-                        1. Open <a href="https://app.plex.tv/web" target="_blank" rel="noreferrer">Plex Web</a><br />
-                        2. Play any media<br />
-                        3. Click the three dots (···) → "Get Info"<br />
-                        4. Click "View XML"<br />
-                        5. In the URL, find <code>X-Plex-Token=...</code> and copy the token value
-                    </Forms.FormText>
-                    <LinkButton
-                        href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/"
-                        style={{ marginTop: "8px" }}
-                    >
-                        Official Plex Guide
-                    </LinkButton>
-                </Card>
-            </>
-        );
-    },
-
     start() {
         logger.info("Starting Plex RPC");
         this.updatePresence();
@@ -803,6 +551,7 @@ export default definePlugin({
         logger.info("Stopping Plex RPC");
         clearInterval(this.updateInterval);
         setActivity(null);
+        retryCount = 0;
     },
 
     updatePresence,

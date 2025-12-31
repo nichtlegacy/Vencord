@@ -39,6 +39,26 @@ interface PlexSession {
 const imageCache = new Map<string, ImageCacheEntry>();
 
 /**
+ * Fetch wrapper with timeout support
+ */
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeout = 10000): Promise<Response> {
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(url, {
+            ...options,
+            signal: controller.signal
+        });
+        clearTimeout(id);
+        return response;
+    } catch (error) {
+        clearTimeout(id);
+        throw error;
+    }
+}
+
+
+/**
  * Normalizes Plex server URL to include protocol
  * Accepts: "192.168.1.100:32400", "http://...", "https://..."
  */
@@ -68,9 +88,7 @@ export async function fetchPlexSession(
         const url = `${normalizedUrl}/status/sessions`;
         const params = new URLSearchParams({ "X-Plex-Token": plexToken });
 
-        console.log(`[PlexRPC-Native] Fetching: ${url}`);
-
-        const response = await fetch(`${url}?${params}`, {
+        const response = await fetchWithTimeout(`${url}?${params}`, {
             headers: { "Accept": "application/json" },
         });
 
@@ -82,16 +100,13 @@ export async function fetchPlexSession(
         const data = await response.json();
         const sessions: PlexSession[] = data.MediaContainer?.Metadata || [];
 
-        console.log(`[PlexRPC-Native] Found ${sessions.length} sessions total.`);
-        if (sessions.length > 0) {
-            console.log(`[PlexRPC-Native] Session Users: ${sessions.map(s => s.User?.title).join(", ")}`);
-        }
+
+
 
         // Filter by username (exact match, case-sensitive)
         const userSessions = sessions.filter(s => s.User?.title === username);
 
         if (userSessions.length === 0) {
-            console.log(`[PlexRPC-Native] No matches for username: ${username}`);
             return { ok: true, value: null };
         }
 
@@ -120,9 +135,7 @@ export async function fetchItemMetadata(
         const url = `${normalizedUrl}/library/metadata/${ratingKey}`;
         const params = new URLSearchParams({ "X-Plex-Token": plexToken });
 
-        console.log(`[PlexRPC-Native] Fetching metadata for ratingKey: ${ratingKey}`);
-
-        const response = await fetch(`${url}?${params}`, {
+        const response = await fetchWithTimeout(`${url}?${params}`, {
             headers: { "Accept": "application/json" },
         });
 
@@ -160,7 +173,7 @@ export async function validatePlexConnection(
         const sessionsUrl = `${normalizedUrl}/status/sessions`;
         const sessionsParams = new URLSearchParams({ "X-Plex-Token": plexToken });
 
-        const sessionsResponse = await fetch(`${sessionsUrl}?${sessionsParams}`, {
+        const sessionsResponse = await fetchWithTimeout(`${sessionsUrl}?${sessionsParams}`, {
             headers: { "Accept": "application/json" },
         });
 
@@ -178,7 +191,7 @@ export async function validatePlexConnection(
         const identityUrl = `${normalizedUrl}/identity`;
         const identityParams = new URLSearchParams({ "X-Plex-Token": plexToken });
 
-        const identityResponse = await fetch(`${identityUrl}?${identityParams}`, {
+        const identityResponse = await fetchWithTimeout(`${identityUrl}?${identityParams}`, {
             headers: { "Accept": "application/json" },
         });
 
@@ -209,7 +222,7 @@ export async function validatePlexConnection(
  */
 async function checkUrlValid(url: string): Promise<boolean> {
     try {
-        const response = await fetch(url, { method: "HEAD" });
+        const response = await fetchWithTimeout(url, { method: "HEAD" }, 5000); // Shorter timeout for HEAD
         return response.ok;
     } catch {
         return false;
@@ -227,10 +240,10 @@ async function uploadToLitterbox(imageBlob: Buffer): Promise<string> {
     const blob = new Blob([new Uint8Array(imageBlob)], { type: "image/png" });
     formData.append("fileToUpload", blob, "poster.png");
 
-    const response = await fetch("https://litterbox.catbox.moe/resources/internals/api.php", {
+    const response = await fetchWithTimeout("https://litterbox.catbox.moe/resources/internals/api.php", {
         method: "POST",
         body: formData,
-    });
+    }, 30000); // 30s timeout for upload
 
     if (!response.ok) {
         throw new Error(`Litterbox upload failed: ${response.status}`);
@@ -248,13 +261,13 @@ async function uploadToImgur(imageBlob: Buffer, clientId: string): Promise<strin
     const blob = new Blob([new Uint8Array(imageBlob)], { type: "image/png" });
     formData.append("image", blob, "poster.png");
 
-    const response = await fetch("https://api.imgur.com/3/image", {
+    const response = await fetchWithTimeout("https://api.imgur.com/3/image", {
         method: "POST",
         headers: {
             "Authorization": `Client-ID ${clientId}`,
         },
         body: formData,
-    });
+    }, 30000); // 30s timeout for upload
 
     if (!response.ok) {
         let errorMessage = `Imgur upload failed: ${response.status}`;
@@ -293,8 +306,6 @@ export async function getPosterUrl(
     ratingKey: string,
     imgurClientId?: string
 ): Promise<IpcRes<string>> {
-    const log = (msg: string) => console.log(`[PlexRPC-Native] ${msg}`);
-
     try {
         // Check cache first
         const cached = imageCache.get(ratingKey);
@@ -315,15 +326,13 @@ export async function getPosterUrl(
         const plexImageUrl = `${normalizedUrl}${thumbPath}`;
         const params = new URLSearchParams({ "X-Plex-Token": plexToken });
 
-        log(`Fetching from Plex: ${thumbPath}`);
-        const imageResponse = await fetch(`${plexImageUrl}?${params}`);
+        const imageResponse = await fetchWithTimeout(`${plexImageUrl}?${params}`, {}, 20000); // 20s timeout for images
 
         if (!imageResponse.ok) {
             return { ok: false, error: `Failed to fetch poster: ${imageResponse.status} ${imageResponse.statusText}` };
         }
 
         let imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
-        log(`Downloaded ${imageBuffer.length} bytes`);
 
         // Add transparent padding to make image square (like Python version's PIL.ImageOps.pad)
         // Discord Rich Presence always displays large_image as 1:1
@@ -340,13 +349,10 @@ export async function getPosterUrl(
             const newWidth = Math.round(currentSize.width * scaleFactor);
             const newHeight = Math.round(currentSize.height * scaleFactor);
 
-            log(`Resizing image: ${currentSize.width}x${currentSize.height} → ${newWidth}x${newHeight}`);
             originalImage = originalImage.resize({ width: newWidth, height: newHeight });
         }
 
         const { width, height } = originalImage.getSize();
-
-        log(`Image dimensions: ${width}x${height}`);
 
         // Prepare buffers
         let paddedBuffer: Buffer | null = null;
@@ -359,7 +365,6 @@ export async function getPosterUrl(
                 const xOffset = Math.floor((size - width) / 2);
                 const yOffset = Math.floor((size - height) / 2);
 
-                log(`Padding to square: ${width}x${height} → ${size}x${size}`);
 
                 const originalBitmap = originalImage.toBitmap();
 
@@ -383,36 +388,28 @@ export async function getPosterUrl(
 
                     const paddedImage = nativeImage.createFromBitmap(squareBuffer, { width: size, height: size });
                     paddedBuffer = paddedImage.toPNG();
-                    log("Padding successful");
                 } else {
-                    log(`Skipping padding: Unknown bitmap format (Length: ${originalBitmap.length} !== ${width * height * 4})`);
                 }
             } catch (error) {
-                log(`Padding failed: ${error}`);
             }
         }
 
         // Helper function to try uploading
         const attemptUpload = async (buf: Buffer, sourceName: string): Promise<string> => {
-            log(`Attempting upload with ${sourceName} image (${buf.length} bytes)...`);
 
             // Try Litterbox FIRST
             try {
                 const url = await uploadToLitterbox(buf);
-                log("Litterbox upload success");
                 return url;
             } catch (e: any) {
-                log(`Litterbox failed (${sourceName}): ${e.message}`);
             }
 
             // Fallback to Imgur
             if (imgurClientId) {
                 try {
                     const url = await uploadToImgur(buf, imgurClientId);
-                    log("Imgur upload success");
                     return url;
                 } catch (e: any) {
-                    log(`Imgur failed (${sourceName}): ${e.message}`);
                 }
             }
 
@@ -426,7 +423,6 @@ export async function getPosterUrl(
             try {
                 uploadedUrl = await attemptUpload(paddedBuffer, "padded");
             } catch (e) {
-                log("Padded upload failed, falling back to resized/original image.");
             }
         }
 
@@ -439,7 +435,13 @@ export async function getPosterUrl(
             }
         }
 
-        // Cache the result
+        // Cache the result (with size limit)
+        if (imageCache.size >= 100) {
+            // Remove oldest entry (first key in iteration order)
+            const oldestKey = imageCache.keys().next().value;
+            if (oldestKey) imageCache.delete(oldestKey);
+        }
+
         imageCache.set(ratingKey, {
             litterboxUrl: uploadedUrl!,
             uploadedAt: Date.now(),
@@ -470,7 +472,7 @@ export async function initiatePlexAuth(
     _event: IpcMainInvokeEvent
 ): Promise<IpcRes<{ id: string; code: string; authUrl: string; }>> {
     try {
-        const response = await fetch("https://plex.tv/api/v2/pins.json?strong=true", {
+        const response = await fetchWithTimeout("https://plex.tv/api/v2/pins.json?strong=true", {
             method: "POST",
             headers: {
                 "X-Plex-Product": "PlexRPC",
@@ -507,7 +509,7 @@ export async function checkPlexAuthStatus(
     code: string
 ): Promise<IpcRes<string | null>> {
     try {
-        const response = await fetch(`https://plex.tv/api/v2/pins/${pinId}.json?code=${code}`, {
+        const response = await fetchWithTimeout(`https://plex.tv/api/v2/pins/${pinId}.json?code=${code}`, {
             headers: {
                 "X-Plex-Client-Identifier": "plexrpc-vencord",
             },
@@ -534,7 +536,7 @@ export async function fetchPlexUserInfo(
     token: string
 ): Promise<IpcRes<{ username: string; email: string; }>> {
     try {
-        const response = await fetch("https://plex.tv/api/v2/user", {
+        const response = await fetchWithTimeout("https://plex.tv/api/v2/user", {
             headers: {
                 "Accept": "application/json",
                 "X-Plex-Token": token,
@@ -567,7 +569,7 @@ export async function discoverPlexServers(
     token: string
 ): Promise<IpcRes<string>> {
     try {
-        const response = await fetch("https://plex.tv/api/resources?includeHttps=1&includeRelay=1", {
+        const response = await fetchWithTimeout("https://plex.tv/api/resources?includeHttps=1&includeRelay=1", {
             headers: {
                 "X-Plex-Client-Identifier": "plexrpc-vencord",
                 "X-Plex-Token": token,

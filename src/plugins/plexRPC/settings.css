@@ -1,0 +1,212 @@
+/* PlexRPC Settings Styles - Simplified like customRPC */
+
+/* Root container */
+.vc-plexRPC-root {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+}
+
+.vc-plexRPC-root h5 {
+    margin: 0;
+}
+
+/* Section card styling */
+.vc-plexRPC-section {
+    background: var(--background-secondary);
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 8px;
+}
+
+.vc-plexRPC-section-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--background-modifier-accent);
+}
+
+.vc-plexRPC-section-icon {
+    font-size: 18px;
+}
+
+.vc-plexRPC-section-title {
+    margin: 0 !important;
+}
+
+/* Subsection within a section */
+.vc-plexRPC-subsection {
+    background: var(--background-tertiary);
+    border-radius: 6px;
+    padding: 12px;
+    margin-bottom: 12px;
+}
+
+.vc-plexRPC-subsection:last-child {
+    margin-bottom: 0;
+}
+
+/* Grid layouts */
+.vc-plexRPC-row {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    align-items: start;
+    gap: 0.5em;
+    width: 100%;
+    margin-bottom: 12px;
+}
+
+.vc-plexRPC-row:last-child {
+    margin-bottom: 0;
+}
+
+.vc-plexRPC-row-full {
+    grid-template-columns: 1fr;
+}
+
+/* Single setting item */
+.vc-plexRPC-setting {
+    display: grid;
+    gap: 0.5em;
+}
+
+.vc-plexRPC-setting-disabled {
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+/* OAuth / Auth Section */
+.vc-plexRPC-auth-card {
+    background: var(--background-secondary-alt);
+    border-radius: 8px;
+    padding: 16px;
+    text-align: center;
+}
+
+.vc-plexRPC-auth-status {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-plexRPC-auth-success {
+    color: var(--text-positive);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+}
+
+.vc-plexRPC-auth-waiting {
+    color: var(--text-warning);
+}
+
+.vc-plexRPC-auth-error {
+    color: var(--text-danger);
+}
+
+/* Collapsible / Expandable section */
+.vc-plexRPC-collapsible {
+    margin-top: 12px;
+}
+
+.vc-plexRPC-collapsible-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+    user-select: none;
+}
+
+.vc-plexRPC-collapsible-header:hover {
+    opacity: 0.8;
+}
+
+.vc-plexRPC-collapsible-arrow {
+    transition: transform 0.2s ease;
+    font-size: 10px;
+}
+
+.vc-plexRPC-collapsible-arrow.expanded {
+    transform: rotate(90deg);
+}
+
+.vc-plexRPC-collapsible-content {
+    padding-top: 12px;
+}
+
+/* Password input with toggle */
+.vc-plexRPC-password-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.vc-plexRPC-password-wrapper input {
+    padding-right: 36px;
+}
+
+.vc-plexRPC-password-toggle {
+    position: absolute;
+    right: 8px;
+    background: none;
+    border: none;
+    color: var(--text-normal);
+    cursor: pointer;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s ease;
+}
+
+.vc-plexRPC-password-toggle:hover {
+    color: var(--text-strong);
+}
+
+/* Helper text / links */
+.vc-plexRPC-helper-text {
+    margin-top: 8px;
+}
+
+.vc-plexRPC-helper-link {
+    color: var(--text-link);
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.vc-plexRPC-helper-link:hover {
+    text-decoration: underline;
+}
+
+/* Button row */
+.vc-plexRPC-button-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 12px;
+}
+
+/* Server selector */
+.vc-plexRPC-server-select {
+    margin-top: 12px;
+}
+
+/* Error state */
+.vc-plexRPC-error {
+    color: var(--text-feedback-critical);
+    font-size: 13px;
+    margin-top: 4px;
+}
+
+/* Info card */
+.vc-plexRPC-info-card {
+    background: var(--background-secondary);
+    border-radius: 8px;
+    padding: 12px 16px;
+}
