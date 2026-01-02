@@ -162,11 +162,8 @@ export const settings = definePluginSettings({
 
 // Helper: Get Discord application asset
 async function getApplicationAsset(key: string): Promise<string> {
-    // If it's an external URL, return it directly
-    if (key.startsWith("http")) {
-        return key;
-    }
-
+    // All URLs (including external http URLs) must go through fetchAssetIds
+    // Discord converts external URLs to mp:external/... format via their proxy
     const appId = settings.store.appID || DEFAULT_APP_ID;
     return (await ApplicationAssetUtils.fetchAssetIds(appId, [key]))[0];
 }
