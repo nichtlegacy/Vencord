@@ -297,27 +297,39 @@ async function uploadToImgur(imageBlob: Buffer, clientId: string): Promise<strin
 
 /**
  * Fetches poster from Plex and uploads to Litterbox with caching
+ * @param cacheKey - Key to use for caching (e.g., grandparentRatingKey for series)
  */
 export async function getPosterUrl(
     _event: IpcMainInvokeEvent,
     serverUrl: string,
     plexToken: string,
     thumbPath: string,
-    ratingKey: string,
+    cacheKey: string,
     imgurClientId?: string
 ): Promise<IpcRes<string>> {
     try {
         // Check cache first
-        const cached = imageCache.get(ratingKey);
+        const cached = imageCache.get(cacheKey);
 
         if (cached) {
-            // Validate cached URL is still accessible
+            const cacheAge = Date.now() - cached.uploadedAt;
+            const ONE_HOUR = 60 * 60 * 1000;
+
+            // If cache is less than 1 hour old, trust it without validation
+            // Litterbox URLs are valid for 72 hours
+            if (cacheAge < ONE_HOUR) {
+                return { ok: true, value: cached.litterboxUrl };
+            }
+
+            // For older entries, validate the URL is still accessible
             const isValid = await checkUrlValid(cached.litterboxUrl);
             if (isValid) {
+                // Update timestamp since URL is still valid
+                cached.uploadedAt = Date.now();
                 return { ok: true, value: cached.litterboxUrl };
             } else {
                 // Remove invalid cache entry
-                imageCache.delete(ratingKey);
+                imageCache.delete(cacheKey);
             }
         }
 
@@ -442,7 +454,7 @@ export async function getPosterUrl(
             if (oldestKey) imageCache.delete(oldestKey);
         }
 
-        imageCache.set(ratingKey, {
+        imageCache.set(cacheKey, {
             litterboxUrl: uploadedUrl!,
             uploadedAt: Date.now(),
             plexThumbUrl: thumbPath,

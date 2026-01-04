@@ -160,12 +160,33 @@ export const settings = definePluginSettings({
     },
 });
 
-// Helper: Get Discord application asset
+// Cache for Discord asset IDs (Litterbox URL -> mp:external/... format)
+// Avoids calling fetchAssetIds on every presence update
+const discordAssetCache = new Map<string, string>();
+const MAX_ASSET_CACHE_SIZE = 100;
+
+// Helper: Get Discord application asset (with caching)
 async function getApplicationAsset(key: string): Promise<string> {
+    // Check cache first
+    const cached = discordAssetCache.get(key);
+    if (cached) {
+        return cached;
+    }
+
     // All URLs (including external http URLs) must go through fetchAssetIds
     // Discord converts external URLs to mp:external/... format via their proxy
     const appId = settings.store.appID || DEFAULT_APP_ID;
-    return (await ApplicationAssetUtils.fetchAssetIds(appId, [key]))[0];
+    const assetId = (await ApplicationAssetUtils.fetchAssetIds(appId, [key]))[0];
+
+    // Cache the result (with size limit)
+    if (discordAssetCache.size >= MAX_ASSET_CACHE_SIZE) {
+        // Remove oldest entry
+        const oldestKey = discordAssetCache.keys().next().value;
+        if (oldestKey) discordAssetCache.delete(oldestKey);
+    }
+    discordAssetCache.set(key, assetId);
+
+    return assetId;
 }
 
 
@@ -374,14 +395,18 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
                 thumbPath = metadata.thumb || metadata.parentThumb || metadata.grandparentThumb;
             }
 
-            const ratingKey = metadata.ratingKey;
+            // Use grandparentRatingKey for series (all episodes share the same poster)
+            // Use ratingKey for movies and tracks
+            const cacheKey = mediaType === "episode"
+                ? (metadata.grandparentRatingKey || metadata.ratingKey)
+                : metadata.ratingKey;
 
-            if (thumbPath && ratingKey) {
+            if (thumbPath && cacheKey) {
                 const result = await Native.getPosterUrl(
                     serverUrl,
                     plexToken,
                     thumbPath,
-                    ratingKey,
+                    cacheKey,
                     imgurClientId
                 );
 
@@ -391,7 +416,7 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
                     logger.warn("Failed to upload poster:", result.error);
                 }
             } else {
-                logger.warn(`No thumbPath (${thumbPath}) or ratingKey (${ratingKey}) found for ${metadata.title}`);
+                logger.warn(`No thumbPath (${thumbPath}) or cacheKey (${cacheKey}) found for ${metadata.title}`);
             }
         } catch (error) {
             logger.warn("Poster load failed", error);
