@@ -32,7 +32,6 @@ const DEFAULT_APP_ID = "0";
 const logger = new Logger("PlexRPC");
 const Native = (VencordNative.pluginHelpers as any).PlexRPC as PluginNative<typeof import("./native")>;
 
-// PlexMetadata removed (merged into PlexSession)
 
 interface PlexSession {
     User?: { title?: string; };
@@ -61,8 +60,7 @@ interface PlexSession {
     parentThumb?: string;
 }
 
-// Settings
-// Settings - use COMPONENT type to render custom UI, with hidden settings for data storage
+// Settings - Custom UI component with hidden settings for data storage
 export const settings = definePluginSettings({
     // Main settings UI component
     settingsUI: {
@@ -428,8 +426,6 @@ async function buildActivity(session: PlexSession): Promise<Activity | null> {
         assets.large_text = mediaType === "track" ? "" : details;
     }
 
-
-
     // Build buttons (IMDb/TMDB)
     const buttons: string[] = [];
     const buttonUrls: string[] = [];
@@ -477,8 +473,6 @@ const RETRY_DELAYS = [15000, 30000, 60000]; // 15s, 30s, 60s
 
 // Main update function
 async function updatePresence() {
-    // Debug log to confirm loop is running
-    // logger.info("updatePresence tick"); 
 
     if (!settings.store.enabled) {
         setActivity(null);

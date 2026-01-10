@@ -401,8 +401,10 @@ export async function getPosterUrl(
                     const paddedImage = nativeImage.createFromBitmap(squareBuffer, { width: size, height: size });
                     paddedBuffer = paddedImage.toPNG();
                 } else {
+                    console.warn("[PlexRPC-Native] Unexpected bitmap size, skipping padding");
                 }
             } catch (error) {
+                console.warn("[PlexRPC-Native] Failed to pad image:", error);
             }
         }
 
@@ -414,6 +416,7 @@ export async function getPosterUrl(
                 const url = await uploadToLitterbox(buf);
                 return url;
             } catch (e: any) {
+                console.warn("[PlexRPC-Native] Litterbox upload failed:", e.message);
             }
 
             // Fallback to Imgur
@@ -422,6 +425,7 @@ export async function getPosterUrl(
                     const url = await uploadToImgur(buf, imgurClientId);
                     return url;
                 } catch (e: any) {
+                    console.warn("[PlexRPC-Native] Imgur upload failed:", e.message);
                 }
             }
 
@@ -435,6 +439,7 @@ export async function getPosterUrl(
             try {
                 uploadedUrl = await attemptUpload(paddedBuffer, "padded");
             } catch (e) {
+                console.warn("[PlexRPC-Native] Padded image upload failed, trying resized");
             }
         }
 
